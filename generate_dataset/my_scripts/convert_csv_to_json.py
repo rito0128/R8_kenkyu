@@ -1,3 +1,12 @@
+"""
+2DアノテーションCSVを COCO keypoints 形式の JSON に変換する（HRNet学習用）。
+
+実行:
+    python convert_csv_to_json.py                                   # 従来どおり（下の CSV_FILE_PATH → JSON_OUTPUT_PATH）
+    python convert_csv_to_json.py --root D:/judo_dataset/judo_v1    # {train,val,test}_2d_annotation.csv → {split}_coco.json
+    python convert_csv_to_json.py --csv <in.csv> --out <out.json>
+"""
+import argparse
 import csv
 import json
 import os
@@ -40,8 +49,8 @@ def convert_csv_to_coco_json(csv_path, json_path):
             image_id = idx + 1
             annotation_id = idx + 1
 
-            # ファイル名に拡張子がない場合は .png を補完
-            filename = row["filename"]
+            # image_path 列（柔道データセットの結合CSV）があればそれを使う。無ければ従来どおり .png を補完
+            filename = row.get("image_path") or row["filename"]
             if not filename.lower().endswith((".png", ".jpg", ".jpeg")):
                 filename += ".png"
 
@@ -117,12 +126,30 @@ def convert_csv_to_coco_json(csv_path, json_path):
     }
 
     # JSONファイルへ書き出し
-    os.makedirs(os.path.dirname(json_path), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(json_path)), exist_ok=True)
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(coco_data, f, indent=4, ensure_ascii=False)
 
     print(f"🎉 変換完了! COCO形式JSONを保存しました:\n{json_path}")
 
 
+def main():
+    parser = argparse.ArgumentParser(description="2DアノテーションCSVを COCO JSON に変換")
+    parser.add_argument("--root", help="分割済みデータセットのルート。{train,val,test}_2d_annotation.csv を変換する")
+    parser.add_argument("--csv", default=CSV_FILE_PATH, help="入力CSV（--root を使わない場合）")
+    parser.add_argument("--out", default=JSON_OUTPUT_PATH, help="出力JSON（--root を使わない場合）")
+    args = parser.parse_args()
+
+    if args.root:
+        for split in ["train", "val", "test"]:
+            csv_path = os.path.join(args.root, f"{split}_2d_annotation.csv")
+            if os.path.exists(csv_path):
+                convert_csv_to_coco_json(csv_path, os.path.join(args.root, f"{split}_coco.json"))
+            else:
+                print(f"⏭ {split}: {csv_path} が無いためスキップ")
+    else:
+        convert_csv_to_coco_json(args.csv, args.out)
+
+
 if __name__ == "__main__":
-    convert_csv_to_coco_json(CSV_FILE_PATH, JSON_OUTPUT_PATH)
+    main()
