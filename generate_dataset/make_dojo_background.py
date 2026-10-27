@@ -14,6 +14,9 @@
     <out>.exr  シーンリニア（色変換前）。背景板にはこちらを貼る（レンダリング時の AgX が二重にかからない）
     <out>.png  確認用（AgX で表示用に変換したもの）
 
+--panorama を付けると、背景板用の画像の代わりに、アバターの位置（原点の真上 --pano-height）から見た
+360°パノラマ（正距円筒図法, 2:1）を出力する。照明用の HDRI としてワールドに貼る（背景板の画像と同じ道場なので向きが一致する）。
+
 使い方:
     blender -b --factory-startup -P generate_dataset/make_dojo_background.py -- \
         --out generate_dataset/blender_file/background/dojo_eye0883 [--eye 0.883] [--res 2048] [--samples 128] [--seed 0]
@@ -39,6 +42,8 @@ ap.add_argument("--plane-size", type=float, default=8.337, help="背景板の一
 ap.add_argument("--res", type=int, default=2048)
 ap.add_argument("--samples", type=int, default=128)
 ap.add_argument("--seed", type=int, default=0)
+ap.add_argument("--panorama", action="store_true", help="照明用の360°パノラマ（HDRI）を出力する")
+ap.add_argument("--pano-height", type=float, default=1.0, help="パノラマの視点の高さ [m]（アバターの体の中心付近）")
 args = ap.parse_args(argv)
 rng = random.Random(args.seed)
 
@@ -286,12 +291,31 @@ def setup_camera():
     print(f"📷 視点 (0, {args.camera_y}, {args.eye}), 焦点距離 {cam_data.lens:.2f}mm, shift_y {cam_data.shift_y:.4f}")
 
 
+def setup_panorama_camera():
+    """原点の真上から全方位を撮るカメラ。+Y が画像の中央、上下は鉛直（Blender のワールドの環境テクスチャと同じ向き）"""
+    cam_data = bpy.data.cameras.new("PanoCam")
+    cam_data.type = 'PANO'
+    cam_data.panorama_type = 'EQUIRECTANGULAR'
+    cam_data.clip_end = 100
+    cam = bpy.data.objects.new("PanoCam", cam_data)
+    cam.location = (0, 0, args.pano_height)
+    cam.rotation_euler = (math.pi / 2, 0, -math.pi / 2)  # 画像の中央が +X（環境テクスチャの u=0.5 の向き）
+    bpy.context.scene.collection.objects.link(cam)
+    bpy.context.scene.camera = cam
+    # 天井の面光源が部屋の主な明かり。パノラマに写らないと HDRI の照明が暗くなるため、カメラから見えるようにする
+    for o in bpy.context.scene.objects:
+        if o.type == 'LIGHT':
+            o.visible_camera = True
+    print(f"📷 パノラマ視点 (0, 0, {args.pano_height})")
+
+
 def setup_render():
     s = bpy.context.scene
     s.render.engine = 'CYCLES'
     s.cycles.samples = args.samples
     s.cycles.use_denoising = True
-    s.render.resolution_x = s.render.resolution_y = args.res
+    s.render.resolution_x = args.res
+    s.render.resolution_y = args.res // 2 if args.panorama else args.res
     s.render.resolution_percentage = 100
     s.render.image_settings.file_format = 'OPEN_EXR'
     s.render.image_settings.color_depth = '16'
@@ -322,7 +346,10 @@ def main():
     build_walls()
     build_windows()
     build_lights()
-    setup_camera()
+    if args.panorama:
+        setup_panorama_camera()
+    else:
+        setup_camera()
     setup_render()
     bpy.ops.render.render(write_still=True)
     exr = bpy.context.scene.render.filepath
