@@ -19,6 +19,8 @@
 | 8 | 本番レンダリング | `generate_dataset/run_judo_dataset.py render` | スクリプト | 約3.5時間/アバター |
 | 9 | 結合・分割・変換 | `generate_dataset/my_scripts/build_judo_dataset.py` 他 | スクリプト | 数分 |
 | 10 | 検査 | `generate_dataset/my_scripts/inspect_judo_dataset.py` | スクリプト | 数分 |
+| 11 | 学習リポジトリへの受け渡し | — | 手作業 | — |
+| 12 | 画像加工（任意） | `run_judo_dataset.py mask` → `my_scripts/postprocess_dataset.py` → 手順9・10・6 | スクリプト | 約3〜4時間/アバター |
 
 コマンドはすべてリポジトリのルート `C:\Users\sinki\R8_kenkyu` で実行する。
 出力をファイルにリダイレクトする場合（`> log.txt`）は、絵文字で文字コードエラーにならないよう
@@ -208,6 +210,61 @@ python generate_dataset/my_scripts/inspect_judo_dataset.py --root D:/judo_datase
 
 既存データセットとは混合せず、柔道データ単独で学習する。
 
+## 12. 画像加工（任意）— 加工済みデータセット `<ROOT>_post` を作る
+
+手順8〜10の済んだ `<ROOT>`（加工前）から、B-2 色合わせ・B-1 劣化の再現をかけた別のデータセットを作る。
+画素の位置を変えない加工なので、アノテーションは加工前と同じ。`<ROOT>` 自体は変更しない。
+設計は [20261027_dataset_postprocess.md](../design/20261027_dataset_postprocess.md)。
+
+**12-1. アバターのマスクをレンダリング**（B-2 でアバターの範囲に使う）
+
+```bash
+python generate_dataset/run_judo_dataset.py mask --src D:/judo_dataset/judo_v1
+```
+
+- 出力: `D:/judo_dataset/judo_v1_mask/<avatar>_<motion>/<画像名>.png`（255 = アバター）。`--out` で変更可
+- 手順8と同じ .blend・ポーズ・カメラ・フレームで描く。完了済み（`_done.json`）はスキップ、`--force`・`--only` も手順8と同じ
+- 所要時間の目安: 0.2〜0.3秒/枚（実測、2026-10-27）× 34,380枚 ≈ 約2〜3時間/アバター。容量 約0.5GB（推定）
+- 試験: `--only base_model_Crawling --cameras Camera1,Camera4 --frames 25-30`
+
+**12-2. 画像を加工**
+
+```bash
+python generate_dataset/my_scripts/postprocess_dataset.py --src D:/judo_dataset/judo_v1
+```
+
+- 出力: `D:/judo_dataset/judo_v1_post/`（加工前と同じフォルダ構成の画像・CSV・完了マーカー、
+  `postprocess.json`（設定）、`postprocess_params.csv`（画像ごとの B-1 の強さ））。`--mask`・`--out` で変更可
+- `--no-degrade` で B-2 だけ。`--strength`（色合わせ, 既定0.6）・`--wrap`（ライトラップ, 既定0.35）・`--seed`（既定0）
+- 乱数はシード＋画像名で決まるので、再実行しても同じ画像になる。完了済みのモーションはスキップ（`--force` で作り直し）
+- マスクが欠けているとエラーで止まる（12-1 を先に行う）
+- 所要時間の目安: 約30分〜1時間（推定。8並列）。容量 約7〜10GB（推定）
+
+**12-3. 結合・変換・検査・README**（手順9・10・6 を `_post` に対して行う）
+
+```bash
+python generate_dataset/my_scripts/build_judo_dataset.py --root D:/judo_dataset/judo_v1_post
+```
+
+```bash
+python generate_dataset/my_scripts/convert_csv_to_json.py --root D:/judo_dataset/judo_v1_post
+```
+
+```bash
+python generate_dataset/my_scripts/convert_csv_to_npz.py --root D:/judo_dataset/judo_v1_post
+```
+
+```bash
+python generate_dataset/my_scripts/inspect_judo_dataset.py --root D:/judo_dataset/judo_v1_post
+```
+
+```bash
+python generate_dataset/run_judo_dataset.py readme --out D:/judo_dataset/judo_v1_post
+```
+
+- README に「画像加工」の節（加工前のデータセット・加工の種類と範囲・シード）が入る
+- 受け渡しは手順11と同じものに加えて `postprocess.json`・`postprocess_params.csv`。マスク（`_mask`）は渡さない
+
 ## トラブルシューティング
 
 | 症状 | 原因と対処 |
@@ -225,6 +282,8 @@ python generate_dataset/my_scripts/inspect_judo_dataset.py --root D:/judo_datase
 | 床に寝た姿勢で visibility がほぼ0 | 床がレイキャストを遮っている可能性。設計書9章のリスク。開発者に相談 |
 | 画像の端で体が切れている | カメラ距離が足りない。アバターの .blend でカメラを調整し、手順3からやり直す |
 | 途中で止まった | 同じコマンドを再実行（完了済みはスキップ）。原因は `<ROOT>/logs/` のログを見る |
+| 手順12-2で「マスクがありません」 | 手順12-1（mask）を先に行う。途中で止まっていたら mask を再実行 |
+| 手順12-2で「レンダリングが完了していません」 | 加工前の `<ROOT>` が手順8の途中。手順8を完了させる |
 
 ## 改訂履歴
 
@@ -232,3 +291,4 @@ python generate_dataset/my_scripts/inspect_judo_dataset.py --root D:/judo_datase
 - 2026-10-23 カメラ・背景はアバターの .blend に設置する方針に変更。手順5を「撮影シーン組込み」から「シーン検査」に変更
 - 2026-10-23 スクリプト実装に合わせて更新（exclude、avatars.csv、テクスチャのパック、所要時間・容量の実測値、トラブル追記）
 - 2026-10-26 手順2に背景画像と影の床の設定（setup_dojo_background.py）を追加
+- 2026-10-27 手順12「画像加工（任意）」を追加（mask・postprocess_dataset.py）

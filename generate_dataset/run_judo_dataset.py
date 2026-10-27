@@ -6,11 +6,15 @@
     readme --out <ROOT>         <ROOT>/README.md を生成（アバター・モーション・分割・仕様・件数）
     render --out <ROOT> [--only <blend名,...>] [--cameras Camera1,...] [--frames 1-10] [--force]
                                 generate_anotation_ver5.py で画像とCSVを生成。完了済みのモーションはスキップ
+    mask --src <ROOT> [--out <ROOT>_mask] [--only ...] [--cameras ...] [--frames ...] [--samples 8] [--force]
+                                render_masks.py で画像加工（B-2 色合わせ）用のアバターのマスクを生成。
+                                このあと my_scripts/postprocess_dataset.py で加工済みデータセット <ROOT>_post を作る
 
 実行例:
     python generate_dataset/run_judo_dataset.py check
     python generate_dataset/run_judo_dataset.py readme --out D:/judo_dataset/judo_v1
     python generate_dataset/run_judo_dataset.py render --out D:/judo_dataset/judo_v1
+    python generate_dataset/run_judo_dataset.py mask --src D:/judo_dataset/judo_v1
 """
 import argparse
 import csv
@@ -36,9 +40,11 @@ DEFAULT_SPLIT_CSV = os.path.join(MOTION_APPLY_DIR, "judo_split.csv")
 DEFAULT_AVATARS_CSV = os.path.join(MOTION_APPLY_DIR, "avatars.csv")
 
 RENDER_SCRIPT = os.path.join(GEN_DIR, "generate_anotation_ver5.py")
+MASK_SCRIPT = os.path.join(GEN_DIR, "render_masks.py")
 SCENE_INFO_SCRIPT = os.path.join(GEN_DIR, "judo_scene_info.py")
 
 DONE_MARKER = "_done.json"
+POSTPROCESS_JSON = "postprocess.json"  # my_scripts/postprocess_dataset.py が書く加工の設定
 N_CAMERAS = 12
 SPLITS = ["train", "val", "test"]
 AVATAR_FIELDS = ["avatar", "sex", "body", "clothing", "added", "note"]
@@ -214,6 +220,34 @@ def count_rows(path):
         return sum(1 for _ in f) - 1
 
 
+def postprocess_section(root):
+    """画像加工済みのデータセット（postprocess_dataset.py の出力）なら、加工の内容を README に載せる"""
+    path = os.path.join(root, POSTPROCESS_JSON)
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        s = json.load(f)
+    lines = [
+        "## 画像加工",
+        "",
+        f"加工前のデータセット `{s['source']}` の画像に、次の加工をかけたもの（`generate_dataset/my_scripts/postprocess_dataset.py`）。",
+        "画素の位置を変えない加工だけなので、**アノテーション（CSV・COCO JSON・npz）は加工前と同一**。",
+        "設計書: `docs/design/20261027_dataset_postprocess.md`",
+        "",
+        f"- B-2 色合わせ: アバターの色味・明るさを背景に寄せる（Lab 空間の Reinhard 法, 強さ {s['harmonize_strength']}）"
+        f"＋輪郭のライトラップ（{s['light_wrap']}）。アバターの範囲はマスク `{s['mask']}` を使用",
+    ]
+    if s["degrade"]:
+        lines += [
+            "- B-1 劣化の再現: 露出 −0.4〜+0.3EV、ホワイトバランス（R, B ゲイン 0.92〜1.08）、ピンぼけ σ 0〜1px、"
+            "手ぶれ（50% の画像に 0〜6px）、色収差 0〜0.15%、周辺減光 0〜0.35、センサーノイズ、JPEG 品質 40〜85",
+            f"- 乱数: シード {s['seed']} + 画像名から画像ごとに決定（再実行で同じ画像になる）。値は `postprocess_params.csv`",
+        ]
+    else:
+        lines.append("- B-1 劣化の再現: なし（JPEG 品質95）")
+    return lines + [""]
+
+
 def cmd_readme(args):
     avatar_paths = sorted(glob.glob(os.path.join(args.avatar_dir, "*.blend")))
     if not avatar_paths:
@@ -307,6 +341,9 @@ def cmd_readme(args):
         "- visibility: カメラから関節付近へ5本のレイを飛ばした可視率で判定。2=見える(≥0.6)、1=一部遮蔽(≥0.2)、0=見えない・画面外",
         "- bbox: アバターのメッシュ全頂点の投影の外接矩形 (xmin, ymin, xmax, ymax)[px]",
         "",
+    ]
+    lines += postprocess_section(root)
+    lines += [
         "## ファイル構成",
         "",
         "```",
@@ -320,6 +357,13 @@ def cmd_readme(args):
         "├── {train,val,test}_{2d,3d}_annotation.csv  分割ごとの結合CSV（image_path 列 = ルートからの相対パス）",
         "├── {train,val,test}_coco.json              HRNet用（COCO keypoints形式, file_name = image_path）",
         "├── {train,val,test}.npz                    MotionBERT用（S=3Dワールド座標, joints_2d, confidence, bbox, image_path）",
+    ]
+    if os.path.exists(os.path.join(root, POSTPROCESS_JSON)):
+        lines += [
+            "├── postprocess.json                        画像加工の設定",
+            "├── postprocess_params.csv                  画像ごとの B-1 の強さ（image_path 列で対応）",
+        ]
+    lines += [
         "├── inspection/                             検査結果（受け渡し不要）",
         "└── logs/                                   生成ログ（受け渡し不要）",
         "```",
@@ -355,42 +399,38 @@ def cmd_readme(args):
         print(f"⚠️ 性別・体格・服装が未記入のアバター: {blanks}\n   {args.avatars_csv} に記入して readme を再実行してください。")
 
 
-# ---------------- render ----------------
-def cmd_render(args):
-    jobs = list_jobs(args)
-    is_partial = bool(args.cameras or args.frames)
-    readme_path = os.path.join(args.out, "README.md")
-    if not is_partial and not os.path.exists(readme_path):
-        sys.exit(f"❌ {readme_path} がありません。本番レンダリングの前に readme でアバターを記録してください。")
-
-    log_dir = os.path.join(args.out, "logs")
-    os.makedirs(log_dir, exist_ok=True)
+# ---------------- render / mask ----------------
+def pending_jobs(jobs, out, is_partial, force):
+    """完了マーカーのあるモーションを除いたジョブ（部分実行・--force のときは全部）"""
     todo = []
     for job in jobs:
-        done_path = os.path.join(args.out, job[1], DONE_MARKER)
-        if not is_partial and not args.force and os.path.exists(done_path):
+        done_path = os.path.join(out, job[1], DONE_MARKER)
+        if not is_partial and not force and os.path.exists(done_path):
             print(f"⏭ 完了済みのためスキップ: {job[1]}")
         else:
             todo.append(job)
-    print(f"\n📂 {len(todo)} / {len(jobs)} ファイルを処理します → {args.out}\n")
+    print(f"\n📂 {len(todo)} / {len(jobs)} ファイルを処理します → {out}\n")
+    return todo
 
+
+def run_blender_jobs(todo, script, out, script_args):
+    """ジョブごとに Blender を起動して script を実行する。ログは <out>/logs/<blend名>.log。
+    script_args(avatar, motion) は script に渡す追加の引数を返す"""
+    log_dir = os.path.join(out, "logs")
+    os.makedirs(log_dir, exist_ok=True)
     failed = []
     t_all = time.time()
     for i, (blend_path, stem, avatar, motion) in enumerate(todo, 1):
         print(f"==================== [{i}/{len(todo)}] {stem} ====================")
-        cmd = [BLENDER_PATH, "-b", blend_path, "--python-exit-code", "1", "-P", RENDER_SCRIPT, "--",
-               "--out", args.out, "--avatar", avatar, "--motion", motion]
-        if args.cameras:
-            cmd += ["--cameras", args.cameras]
-        if args.frames:
-            cmd += ["--frames", args.frames]
+        cmd = [BLENDER_PATH, "-b", blend_path, "--python-exit-code", "1", "-P", script, "--",
+               "--out", out] + script_args(avatar, motion)
         log_path = os.path.join(log_dir, f"{stem}.log")
         with open(log_path, "w", encoding="utf-8") as log:
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                     text=True, encoding="utf-8", errors="replace")
             for line in proc.stdout:
                 log.write(line)
-                if line.startswith(("🎬", "  📷", "✅", "❌", "Traceback", "Error")):
+                if line.startswith(("🎬", "🎭", "  📷", "✅", "❌", "Traceback", "Error")):
                     print(line, end="")
             proc.wait()
         if proc.returncode != 0:
@@ -403,6 +443,36 @@ def cmd_render(args):
     if failed:
         print("失敗:", ", ".join(failed))
         sys.exit(1)
+
+
+def camera_frame_args(args):
+    extra = []
+    if args.cameras:
+        extra += ["--cameras", args.cameras]
+    if args.frames:
+        extra += ["--frames", args.frames]
+    return extra
+
+
+def cmd_render(args):
+    jobs = list_jobs(args)
+    is_partial = bool(args.cameras or args.frames)
+    readme_path = os.path.join(args.out, "README.md")
+    if not is_partial and not os.path.exists(readme_path):
+        sys.exit(f"❌ {readme_path} がありません。本番レンダリングの前に readme でアバターを記録してください。")
+    todo = pending_jobs(jobs, args.out, is_partial, args.force)
+    run_blender_jobs(todo, RENDER_SCRIPT, args.out,
+                     lambda avatar, motion: ["--avatar", avatar, "--motion", motion] + camera_frame_args(args))
+
+
+def cmd_mask(args):
+    """画像加工 B-2 用のアバターのマスクを、render と同じジョブ一覧でレンダリングする"""
+    jobs = list_jobs(args)
+    out = os.path.abspath(args.out or args.src.rstrip("\\/") + "_mask")
+    is_partial = bool(args.cameras or args.frames)
+    todo = pending_jobs(jobs, out, is_partial, args.force)
+    run_blender_jobs(todo, MASK_SCRIPT, out,
+                     lambda avatar, motion: ["--samples", str(args.samples)] + camera_frame_args(args))
 
 
 # ---------------- main ----------------
@@ -427,8 +497,17 @@ def main():
     p_render.add_argument("--frames", help="処理するフレーム範囲 例: 1-10（試験用）")
     p_render.add_argument("--force", action="store_true", help="完了済みのモーションも作り直す")
 
+    p_mask = sub.add_parser("mask", help="画像加工（B-2 色合わせ）用のアバターのマスクを生成")
+    p_mask.add_argument("--src", required=True, help="加工前のデータセットのルート（マスクの既定の出力先 <src>_mask に使う）")
+    p_mask.add_argument("--out", help="マスクの出力ルート（既定: <src>_mask）")
+    p_mask.add_argument("--only", help="処理する .blend 名（拡張子なし）をカンマ区切りで指定")
+    p_mask.add_argument("--cameras", help="処理するカメラをカンマ区切りで指定（試験用）")
+    p_mask.add_argument("--frames", help="処理するフレーム範囲 例: 1-10（試験用）")
+    p_mask.add_argument("--samples", type=int, default=8, help="EEVEE のサンプル数（輪郭の滑らかさ）")
+    p_mask.add_argument("--force", action="store_true", help="完了済みのモーションも作り直す")
+
     args = parser.parse_args()
-    {"check": cmd_check, "readme": cmd_readme, "render": cmd_render}[args.command](args)
+    {"check": cmd_check, "readme": cmd_readme, "render": cmd_render, "mask": cmd_mask}[args.command](args)
 
 
 if __name__ == "__main__":
