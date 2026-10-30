@@ -16,7 +16,7 @@
 | 5 | シーン検査 | `generate_dataset/run_judo_dataset.py check` | スクリプト | 1分未満 |
 | 6 | README作成（アバター記録） | `generate_dataset/run_judo_dataset.py readme` + `motion_apply/avatars.csv`（手入力） | スクリプト+手作業 | 数分 |
 | 7 | 試験レンダリング | `generate_dataset/run_judo_dataset.py render`（範囲指定） | スクリプト | 数分 |
-| 8 | 本番レンダリング | `generate_dataset/run_judo_dataset.py render` | スクリプト | 約3.5時間/アバター |
+| 8 | 本番レンダリング | `generate_dataset/run_judo_dataset.py render` | スクリプト | 約6.5時間/アバター |
 | 9 | 結合・分割・変換 | `generate_dataset/my_scripts/build_judo_dataset.py` 他 | スクリプト | 数分 |
 | 10 | 検査 | `generate_dataset/my_scripts/inspect_judo_dataset.py` | スクリプト | 数分 |
 | 11 | 学習リポジトリへの受け渡し | — | 手作業 | — |
@@ -31,7 +31,8 @@
 - Blender 4.5: `C:\Program Files\Blender Foundation\Blender 4.5\blender.exe`
 - Python（Blender外で使うスクリプト用）: `pandas`, `numpy`, `opencv-python` が入っていること
 - 外付けSSD（Crucial X9）が **D:** として接続されていること。出力ルートは `D:/judo_dataset/judo_v1/`（以下 `<ROOT>`）
-- 空き容量: D: に 1アバターあたり約2.3GB（JPEG 約68KB/枚 × 約34,000枚）、C: に中間 .blend 用 約250MB/アバター
+- 空き容量: D: に 1アバターあたり約18GB（JPEG 約0.5MB/枚 × 約34,000枚）、C: に中間 .blend 用 約250MB/アバター。
+  手順12（画像加工）も行う場合は、さらにマスク 約17GB・加工済み 約18GB（judo_v1 での実測、2026-10-27）
 
 接続とドライブ文字の確認:
 
@@ -151,7 +152,7 @@ python generate_dataset/run_judo_dataset.py render --out D:/judo_dataset/judo_v1
 python generate_dataset/run_judo_dataset.py render --out D:/judo_dataset/judo_v1
 ```
 
-- 全モーション × 12カメラ。1アバターあたり 34,380枚（2865フレーム × 12）・約3.5時間・約2.3GB。
+- 全モーション × 12カメラ。1アバターあたり 34,380枚（2865フレーム × 12）・約6.4時間・約18GB（judo_v1 での実測、2026-10-26）。
 - `<ROOT>/README.md` が無いと実行を拒否する（手順6を先に行う）。
 - 長時間かかるので、PCのスリープを無効にし、外付けSSDを抜かないこと。
 - 画面には各カメラの処理時間だけが出る。Blenderの全ログは `<ROOT>/logs/<avatar>_<motion>.log`。
@@ -224,7 +225,7 @@ python generate_dataset/run_judo_dataset.py mask --src D:/judo_dataset/judo_v1
 
 - 出力: `D:/judo_dataset/judo_v1_mask/<avatar>_<motion>/<画像名>.png`（255 = アバター）。`--out` で変更可
 - 手順8と同じ .blend・ポーズ・カメラ・フレームで描く。完了済み（`_done.json`）はスキップ、`--force`・`--only` も手順8と同じ
-- 所要時間の目安: 0.2〜0.3秒/枚（実測、2026-10-27）× 34,380枚 ≈ 約2〜3時間/アバター。容量 約0.5GB（推定）
+- 所要時間の目安: 0.26秒/枚 × 34,380枚 ≈ 約2.5時間/アバター。容量 約17GB（約0.5MB/枚）（judo_v1 での実測、2026-10-27）
 - 試験: `--only base_model_Crawling --cameras Camera1,Camera4 --frames 25-30`
 
 **12-2. 画像を加工**
@@ -238,7 +239,7 @@ python generate_dataset/my_scripts/postprocess_dataset.py --src D:/judo_dataset/
 - `--no-degrade` で B-2 だけ。`--strength`（色合わせ, 既定0.6）・`--wrap`（ライトラップ, 既定0.35）・`--seed`（既定0）
 - 乱数はシード＋画像名で決まるので、再実行しても同じ画像になる。完了済みのモーションはスキップ（`--force` で作り直し）
 - マスクが欠けているとエラーで止まる（12-1 を先に行う）
-- 所要時間の目安: 約30分〜1時間（推定。8並列）。容量 約7〜10GB（推定）
+- 所要時間の目安: 約1時間15分（8並列で 0.13秒/枚）。容量 約18GB（judo_v1 での実測、2026-10-27）
 
 **12-3. 結合・変換・検査・README**（手順9・10・6 を `_post` に対して行う）
 
@@ -292,3 +293,4 @@ python generate_dataset/run_judo_dataset.py readme --out D:/judo_dataset/judo_v1
 - 2026-10-23 スクリプト実装に合わせて更新（exclude、avatars.csv、テクスチャのパック、所要時間・容量の実測値、トラブル追記）
 - 2026-10-26 手順2に背景画像と影の床の設定（setup_dojo_background.py）を追加
 - 2026-10-27 手順12「画像加工（任意）」を追加（mask・postprocess_dataset.py）
+- 2026-10-30 所要時間・容量を judo_v1 / judo_v1_post の実測値に更新（本番 約6.4時間・18GB、マスク 17GB、加工済み 18GB）
