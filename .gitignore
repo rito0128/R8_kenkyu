@@ -21,3 +21,6 @@ zikkenn2/19pt_2d3d/*/frames/
 # Claude Code 個人設定
 .claude/settings.local.json
 .tmp/
+
+# 認証情報（コミットしない）
+server_pass.txt
