@@ -1,0 +1,25 @@
+motion,frames,split
+Administering Cpr,259,train
+Au To Role,120,test
+Breakdance Footwork To Idle,109,train
+Burpee End,73,val
+Cow Milking,136,val
+Crawling,54,train
+Death From The Front,103,test
+Dig And Plant Seeds,165,train
+Dive Roll,118,train
+Dying,173,train
+Edge Slip,74,val
+Fall Flat,76,train
+Falling To Roll,54,test
+Ginga Sideways To Au,113,val
+Hit To Side Of Body,84,train
+Jump Push Up,35,train
+Jumping Down,69,train
+Moving Object,178,train
+Run To Flip,67,train
+Running,76,train
+Situps,67,train
+Standing Up,342,train
+Start Plank,147,test
+Stumbling,149,train

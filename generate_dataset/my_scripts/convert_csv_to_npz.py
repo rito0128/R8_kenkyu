@@ -1,3 +1,14 @@
+"""
+Blenderで出力した2D/3D CSVアノテーションを MotionBERT 用の .npz に変換する。3D座標はワールド座標のまま。
+
+実行:
+    python convert_csv_to_npz.py                                   # 従来どおり（カレントの merged_*.csv → judo_train.npz）
+    python convert_csv_to_npz.py --root D:/judo_dataset/judo_v1    # {train,val,test}_{2d,3d}_annotation.csv → {split}.npz
+    python convert_csv_to_npz.py --csv-2d <2d.csv> --csv-3d <3d.csv> --out <out.npz>
+"""
+import argparse
+import os
+
 import pandas as pd
 import numpy as np
 
@@ -45,8 +56,8 @@ def convert_blender_csv_to_motionbert_npz(
     bbox[:, 3] = df_2d['bbox_ymax'].values
 
     # 4. 画像ファイル名 (image_path) の抽出
-    # filename が 'out_Camera1_0001' の場合、'.jpg' 拡張子を補完
-    filenames = df_2d['filename'].astype(str).values
+    # image_path 列（柔道データセットの結合CSV）があればそれを使う。無ければ filename に '.jpg' を補完
+    filenames = df_2d['image_path' if 'image_path' in df_2d.columns else 'filename'].astype(str).values
     image_paths = np.array([
         f"{fn}.jpg" if not fn.endswith(('.jpg', '.png', '.jpeg')) else fn 
         for fn in filenames
@@ -72,11 +83,27 @@ def convert_blender_csv_to_motionbert_npz(
     for key in data.files:
         print(f"  - {key:<12}: shape = {data[key].shape}, dtype = {data[key].dtype}")
 
+def main():
+    parser = argparse.ArgumentParser(description="2D/3DアノテーションCSVを MotionBERT 用 npz に変換")
+    parser.add_argument("--root", help="分割済みデータセットのルート。{train,val,test}_{2d,3d}_annotation.csv を変換する")
+    parser.add_argument("--csv-2d", default="merged_2d_annotation.csv", help="入力2D CSV（--root を使わない場合）")
+    parser.add_argument("--csv-3d", default="merged_3d_annotation.csv", help="入力3D CSV（--root を使わない場合）")
+    parser.add_argument("--out", default="judo_train.npz", help="出力npz（--root を使わない場合）")
+    parser.add_argument("--num-joints", type=int, default=19)
+    args = parser.parse_args()
+
+    if args.root:
+        for split in ["train", "val", "test"]:
+            csv_2d = os.path.join(args.root, f"{split}_2d_annotation.csv")
+            csv_3d = os.path.join(args.root, f"{split}_3d_annotation.csv")
+            if os.path.exists(csv_2d) and os.path.exists(csv_3d):
+                convert_blender_csv_to_motionbert_npz(csv_2d, csv_3d, os.path.join(args.root, f"{split}.npz"),
+                                                      num_joints=args.num_joints)
+            else:
+                print(f"⏭ {split}: CSV が無いためスキップ")
+    else:
+        convert_blender_csv_to_motionbert_npz(args.csv_2d, args.csv_3d, args.out, num_joints=args.num_joints)
+
+
 if __name__ == '__main__':
-    # 実行
-    convert_blender_csv_to_motionbert_npz(
-        csv_2d_path='merged_2d_annotation.csv',
-        csv_3d_path='merged_3d_annotation.csv',
-        output_npz_path='judo_train.npz',
-        num_joints=19
-    )
+    main()
